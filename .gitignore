@@ -31,5 +31,6 @@ Thumbs.db
 # Plan cache and JSON exports
 *.plan
 *.tfplan
-plan.json
+tfplan*
+plan*.json
 tfplan.binary

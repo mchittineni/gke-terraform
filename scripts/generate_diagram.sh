@@ -23,7 +23,7 @@ Usage: ./scripts/generate_diagram.sh [ENVIRONMENT] [OPTIONS]
 Generate a cloud architecture diagram SVG from your Terraform plan using tf-arch-diagram-generator.
 
 Arguments:
-  ENVIRONMENT              Target environment: dev (default), staging, or production
+  ENVIRONMENT              Target environment: dev (default), staging, or prod
 
 Options:
   -p, --plan <file>        Use an existing plan.json or tfplan file instead of running terraform plan
@@ -43,8 +43,9 @@ EOF
 # Parse flags
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    dev|staging|production)
-      ENVIRONMENT="$1"
+    dev|staging|prod|production)
+      # "production" is kept as an alias for the name the workflows use
+      ENVIRONMENT="${1/production/prod}"
       shift
       ;;
     -p|--plan)
@@ -63,8 +64,9 @@ while [[ $# -gt 0 ]]; do
       usage
       ;;
     *)
-      echo "Unknown argument: $1"
-      usage
+      echo "Unknown argument: $1" >&2
+      echo "Run with --help for usage." >&2
+      exit 2
       ;;
   esac
 done
@@ -93,7 +95,20 @@ else
 fi
 
 PLAN_JSON=""
-CLEANUP_TEMP=false
+TEMP_DIR=""
+PREVIOUS_WORKSPACE=""
+
+# Plan files can hold secrets: remove them and restore the workspace however the script ends.
+cleanup() {
+  if [[ -n "${PREVIOUS_WORKSPACE}" ]]; then
+    terraform workspace select "${PREVIOUS_WORKSPACE}" >/dev/null ||
+      echo "Warning: could not switch back to workspace '${PREVIOUS_WORKSPACE}'" >&2
+  fi
+  if [[ -n "${TEMP_DIR}" ]]; then
+    rm -rf "${TEMP_DIR}"
+  fi
+}
+trap cleanup EXIT
 
 if [[ -n "${PLAN_INPUT}" ]]; then
   if [[ ! -f "${PLAN_INPUT}" ]]; then
@@ -103,9 +118,9 @@ if [[ -n "${PLAN_INPUT}" ]]; then
   if [[ "${PLAN_INPUT}" == *.json ]]; then
     PLAN_JSON="${PLAN_INPUT}"
   else
-    PLAN_JSON="plan-temp.json"
+    TEMP_DIR="$(mktemp -d)"
+    PLAN_JSON="${TEMP_DIR}/plan.json"
     terraform show -json "${PLAN_INPUT}" > "${PLAN_JSON}"
-    CLEANUP_TEMP=true
   fi
 else
   if ! command -v terraform >/dev/null 2>&1; then
@@ -114,11 +129,12 @@ else
   fi
 
   export TF_VAR_environment="${ENVIRONMENT}"
-  TEMP_PLAN="tfplan-${ENVIRONMENT}"
-  PLAN_JSON="plan-${ENVIRONMENT}.json"
-  CLEANUP_TEMP=true
+  TEMP_DIR="$(mktemp -d)"
+  TEMP_PLAN="${TEMP_DIR}/tfplan"
+  PLAN_JSON="${TEMP_DIR}/plan.json"
 
   echo "• Preparing Terraform workspace '${ENVIRONMENT}'..."
+  PREVIOUS_WORKSPACE="$(terraform workspace show)"
   terraform workspace select "${ENVIRONMENT}" >/dev/null 2>&1 || terraform workspace new "${ENVIRONMENT}" >/dev/null 2>&1 || true
 
   echo "• Generating plan for workspace '${ENVIRONMENT}'..."
@@ -126,7 +142,6 @@ else
 
   echo "• Converting binary plan to JSON..."
   terraform show -json "${TEMP_PLAN}" > "${PLAN_JSON}"
-  rm -f "${TEMP_PLAN}"
 fi
 
 # Ensure target directory exists
@@ -138,10 +153,6 @@ echo "• Rendering architecture diagram..."
 echo ""
 echo "• Plan Inspection Summary:"
 "${RUN_CMD[@]}" inspect "${PLAN_JSON}"
-
-if [[ "${CLEANUP_TEMP}" == "true" && -f "${PLAN_JSON}" ]]; then
-  rm -f "${PLAN_JSON}"
-fi
 
 echo ""
 echo "========================================================"
