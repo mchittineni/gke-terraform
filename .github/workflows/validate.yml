@@ -43,6 +43,9 @@ jobs:
         run: terraform validate
 
       - name: Init TFLint
+        env:
+          # Anonymous GitHub API calls share a low rate limit per runner IP.
+          GITHUB_TOKEN: ${{ github.token }}
         run: tflint --init
 
       - name: Run TFLint
